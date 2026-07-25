@@ -1,8 +1,8 @@
 {
-  "versionCode": 81,
-  "versionName": "1.0.81",
-  "apkUrl": "https://github.com/AugeasTechnologies/stovyn-ota/releases/download/v1.0.81/Stovyn-v1.0.81.apk",
-  "sha256": "defe0e82e4d4f13720e14a458ec223c54ddceecd34511d46ba9a3605630e6449",
+  "versionCode": 82,
+  "versionName": "1.0.82",
+  "apkUrl": "https://github.com/AugeasTechnologies/stovyn-ota/releases/download/v1.0.82/Stovyn-v1.0.82.apk",
+  "sha256": "b5f1deeaff5e1ff7e616317069932bfa9831e053df2b351e61b6bcc5759850da",
   "mandatory": false,
-  "notes": "Device firmware s3-phase1-0.6.22: adds a boot-time self-test of the fire-detection logic (verified passing on-device), on top of the camera-keeps-watching-if-thermal-fails failover and faster fire confirmation."
+  "notes": "Camera health monitoring: your Stovyn now checks its camera for overheating or damage and flags it in the app and on your dashboard. Includes device firmware s3-phase1-0.6.23 (camera health + more reliable Wi-Fi join) and a more resilient Bluetooth firmware-update flow."
 }
