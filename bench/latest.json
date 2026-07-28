@@ -1,6 +1,6 @@
 {
-  "versionCode": 11,
-  "versionName": "1.4.6",
-  "url": "https://cdn.jsdelivr.net/gh/AugeasTechnologies/stovyn-ota@main/bench/StovynBench-1.4.6.apk",
-  "url_fallback": "https://github.com/AugeasTechnologies/stovyn-ota/releases/download/bench-v1.4.6/StovynBench-1.4.6.apk"
+  "versionCode": 12,
+  "versionName": "1.4.7",
+  "url": "https://cdn.jsdelivr.net/gh/AugeasTechnologies/stovyn-ota@main/bench/StovynBench-1.4.7.apk",
+  "url_fallback": "https://github.com/AugeasTechnologies/stovyn-ota/releases/download/bench-v1.4.7/StovynBench-1.4.7.apk"
 }
