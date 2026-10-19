@@ -1,0 +1,103 @@
+name: Publish device firmware
+
+# Pushing a GitHub release whose tag starts with "fw-" publishes that firmware
+# to the Stovyn fleet. The phone apps (Android and iOS) ask the firmware-manifest
+# function for the newest published build and relay it to the device over
+# Bluetooth, and devices on Wi-Fi pull it themselves, so one release here reaches
+# every path.
+#
+# What the release must contain:
+#   - exactly one asset named  stovyn-s3-<version>.bin   (the signed image)
+#   - optionally  release.json  with any of:
+#       { "hw": "s3", "channel": "stable" | "beta" | "dev",
+#         "rollout_pct": 100, "cohort": null, "publish": true,
+#         "min_battery_pct": 30, "min_rssi_dbm": -75, "min_from_version": null }
+#   - the release body is used as the release notes shown in the app
+#
+# The tag is  fw-<version>, for example  fw-s3-phase1-0.6.26
+# The version recorded is the tag without the "fw-" prefix and must equal the
+# STOVYN_FW_VERSION compiled into the image, or devices will loop on the update.
+#
+# Secrets (repository settings): SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  publish:
+    if: startsWith(github.event.release.tag_name, 'fw-')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p assets
+          gh release download "${{ github.event.release.tag_name }}" --repo "${{ github.repository }}" --dir assets
+          ls -la assets
+
+      - name: Publish to the fleet
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TAG: ${{ github.event.release.tag_name }}
+          NOTES: ${{ github.event.release.body }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#fw-}"
+          BIN=$(ls assets/stovyn-s3-*.bin | head -1)
+          test -f "$BIN" || { echo "No stovyn-s3-<version>.bin asset on this release"; exit 1; }
+          case "$(basename "$BIN")" in
+            "stovyn-s3-${VERSION#s3-phase1-}.bin"|"stovyn-s3-${VERSION}.bin") ;;
+            *) echo "Asset name $(basename "$BIN") does not match tag version $VERSION"; exit 1 ;;
+          esac
+
+          HW=s3; CHANNEL=stable; ROLLOUT=100; COHORT=null; PUBLISH=true; MINBAT=30; MINRSSI=-75; MINFROM=null
+          if [ -f assets/release.json ]; then
+            HW=$(jq -r '.hw // "s3"' assets/release.json)
+            CHANNEL=$(jq -r '.channel // "stable"' assets/release.json)
+            ROLLOUT=$(jq -r '.rollout_pct // 100' assets/release.json)
+            COHORT=$(jq -c '.cohort // null' assets/release.json)
+            PUBLISH=$(jq -r 'if .publish == false then "false" else "true" end' assets/release.json)
+            MINBAT=$(jq -r '.min_battery_pct // 30' assets/release.json)
+            MINRSSI=$(jq -r '.min_rssi_dbm // -75' assets/release.json)
+            MINFROM=$(jq -c '.min_from_version // null' assets/release.json)
+          fi
+          case "$CHANNEL" in stable|beta|dev) ;; *) echo "channel must be stable, beta or dev"; exit 1 ;; esac
+
+          SHA=$(sha256sum "$BIN" | cut -d' ' -f1)
+          SIZE=$(stat -c %s "$BIN")
+          SHORT="${VERSION#s3-phase1-}"
+          STORAGE_PATH="$HW/$CHANNEL/stovyn-s3-$SHORT.bin"
+          echo "version=$VERSION hw=$HW channel=$CHANNEL size=$SIZE sha256=$SHA path=$STORAGE_PATH rollout=$ROLLOUT publish=$PUBLISH"
+
+          # 1. Upload the image to the private firmware bucket (upsert so a re-run is safe).
+          curl --fail --silent --show-error -X POST \
+            "$SUPABASE_URL/storage/v1/object/firmware/$STORAGE_PATH" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/octet-stream" \
+            -H "x-upsert: true" \
+            --data-binary @"$BIN" > /dev/null
+          echo "uploaded"
+
+          # 2. Record the release. One row per (hw, channel, version); a re-run updates it.
+          PUBLISHED_AT=$([ "$PUBLISH" = "true" ] && date -u +%Y-%m-%dT%H:%M:%SZ || echo null)
+          jq -n --arg hw "$HW" --arg ch "$CHANNEL" --arg v "$VERSION" --arg sp "$STORAGE_PATH" --arg sha "$SHA" \
+                --argjson size "$SIZE" --arg notes "$NOTES" --argjson minbat "$MINBAT" --argjson minrssi "$MINRSSI" \
+                --argjson minfrom "$MINFROM" --argjson publish "$PUBLISH" --argjson rollout "$ROLLOUT" --argjson cohort "$COHORT" \
+                --arg pub "$PUBLISHED_AT" \
+                '{hw:$hw, channel:$ch, version:$v, storage_path:$sp, sha256:$sha, size_bytes:$size, release_notes:$notes,
+                  min_battery_pct:$minbat, min_rssi_dbm:$minrssi, min_from_version:$minfrom, rollback_allowed:true,
+                  is_published:$publish, rollout_pct:$rollout, cohort:$cohort,
+                  published_at:(if $pub == "null" then null else $pub end)}' > row.json
+          curl --fail --silent --show-error -X POST \
+            "$SUPABASE_URL/rest/v1/firmware_releases?on_conflict=hw,channel,version" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -H "Prefer: resolution=merge-duplicates,return=representation" \
+            --data @row.json
+          echo
+          echo "Published $VERSION to $HW/$CHANNEL at $ROLLOUT% rollout. Devices and both phone apps pick it up on their next check."
